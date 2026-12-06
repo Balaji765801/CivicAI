@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Civic Complaint Prioritizer</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="wrap">
+
+<!-- LOGIN (phone + OTP) -->
+<div id="login" class="login">
+  <div class="hero"><h1>Report it. Watch it get fixed.</h1><p>Civic Complaint Prioritizer helps you report problems in your area and track their progress.</p></div>
+  <div class="panel">
+    <div id="s1">
+      <label for="ph">Mobile number</label>
+      <input id="ph" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit number">
+      <p class="err" id="e1" role="alert"></p>
+      <button class="btn p" id="send">Send OTP</button>
+    </div>
+    <div id="s2" hidden>
+      <div class="sms" id="sms"></div>
+      <label for="otp">Enter OTP</label>
+      <input id="otp" inputmode="numeric" maxlength="6">
+      <p class="err" id="e2" role="alert"></p>
+      <div class="row"><button class="btn p" id="verify">Verify and continue</button><button class="btn" id="back">Change number</button></div>
+    </div>
+  </div>
+  <p class="note">Demo mode: no SMS is sent, the OTP is shown here.</p>
+</div>
+
+<!-- CITIZEN DASHBOARD -->
+<div id="dash" hidden>
+  <div class="hd"><h1>CivicAI</h1><span class="sp"></span><span class="loc" id="locname">Locating…</span>
+    <div class="um"><button class="btn" id="who" aria-haspopup="true" aria-expanded="false"></button><div class="menu" id="menu" hidden><button class="mi" id="out">Log out</button></div></div></div>
+  <div class="tabs" id="tabs">
+    <button data-t="near" class="on">Nearby requests</button><button data-t="rep">Report a problem</button><button data-t="mine">My complaints</button>
+  </div>
+
+  <section id="t-near">
+    <div class="split">
+      <div class="sh"><h2>Requests within 5 km of you</h2>
+        <p class="note" id="locmsg"></p>
+        <div class="row"><button class="btn mapbtn" type="button">View on map</button></div></div>
+      <div class="sm"><div id="map" class="map"></div></div>
+      <div class="sl" id="nearList"></div>
+    </div>
+  </section>
+
+  <section id="t-rep" hidden>
+    <div class="rep">
+      <div class="rp1">
+        <h2>Report a problem</h2>
+        <label>Live photo</label>
+        <div class="row"><button class="btn p" id="cam" type="button">Open camera</button><button class="btn p" id="snap" type="button" hidden>Capture photo</button><button class="btn" id="retake" type="button" hidden>Retake</button></div>
+        <video id="vid" autoplay playsinline muted hidden style="width:100%;max-height:320px;border-radius:6px;background:#000"></video>
+        <img id="pv" class="ph" alt="Captured photo preview" hidden style="margin-top:8px">
+        <p class="note">If the camera is blocked, choose a photo instead:</p>
+        <input id="rp" type="file" accept="image/*" capture="environment">
+      </div>
+      <div class="rp2">
+        <label for="rt">Title</label><input id="rt" maxlength="120" placeholder="e.g. Water leak near bus stop">
+        <div class="two">
+          <div><label for="rc">Category</label><select id="rc"></select></div>
+          <div><label for="rw">Ward</label><select id="rw"></select></div>
+        </div>
+        <label for="rd">Description</label><textarea id="rd" maxlength="1500" placeholder="What is the problem and who does it affect?"></textarea>
+        <div class="two">
+          <div><label for="ra">People affected (estimate)</label><input id="ra" type="number" min="1" value="20"></div>
+          <div><label for="rl">Landmark or address (optional)</label><input id="rl" maxlength="150" placeholder="Near the bus stop"></div>
+        </div>
+      </div>
+      <div class="rp3">
+        <label>Location</label>
+        <p class="note">Drag the pin or tap the map to mark the exact spot.</p>
+        <div class="row"><button class="btn" id="useloc" type="button">Use my location</button></div>
+        <div id="map2" class="map"></div>
+      </div>
+      <div class="rp4">
+        <p class="err" id="rerr" role="alert"></p>
+        <button class="btn p" id="submit">Submit complaint</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="t-mine" hidden>
+    <div class="panel"><h2>My complaints</h2><div id="mineList"></div></div>
+  </section>
+</div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{{ url_for('static', filename='common.js') }}"></script>
+<script>
+const $ = id => document.getElementById(id);
+const PUNE = {lat:18.5204, lng:73.8567};
+let loc = null, phone = "", map, map2, layer, userMark, pin, tab = "near";
+
+// ---------- login ----------
+$("send").onclick = async () => {
+  phone = $("ph").value.trim(); $("e1").textContent = "";
+  try {
+    const d = await api("/api/send-otp", J("POST", {phone}));
+    $("sms").innerHTML = d.demo_otp ? `Demo SMS to ${esc(phone)}: your OTP is <b>${d.demo_otp}</b>` : `An OTP was sent to ${esc(phone)}.`;
+    $("s1").hidden = true; $("s2").hidden = false;
+  } catch (e) { $("e1").textContent = e.message; }
+};
+$("verify").onclick = async () => {
+  try { await api("/api/verify-otp", J("POST", {phone, otp:$("otp").value.trim()})); start(); }
+  catch (e) { $("e2").textContent = e.message; }
+};
+$("back").onclick = () => { $("s2").hidden = true; $("s1").hidden = false; };
+$("out").onclick = async () => { await api("/api/logout", J("POST", {})); location.reload(); };
+
+// ---------- dashboard ----------
+function start() {
+  $("login").hidden = true; $("dash").hidden = false; $("who").textContent = "+91 " + phone;
+  $("rc").innerHTML = ["Drainage","Water Supply","Roads","Street Lighting","Waste"].map(c => `<option>${c}</option>`).join("");
+  $("rw").innerHTML = `<option value="A">Ward A – Kothrud</option><option value="B">Ward B – Hadapsar</option><option value="C">Ward C – Yerawada</option>`;
+  map = L.map("map").setView([PUNE.lat, PUNE.lng], 14);
+  map2 = L.map("map2").setView([PUNE.lat, PUNE.lng], 15);
+  for (const m of [map, map2]) L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19, attribution:"© OpenStreetMap contributors"}).addTo(m);
+  layer = L.layerGroup().addTo(map);
+  pin = L.marker([PUNE.lat, PUNE.lng], {draggable:true}).addTo(map2);
+  pin.on("dragend", () => { const p = pin.getLatLng(); setLoc(p.lat, p.lng, false); });
+  map2.on("click", e => { pin.setLatLng(e.latlng); setLoc(e.latlng.lat, e.latlng.lng, false); });
+  map.on("click", e => setLoc(e.latlng.lat, e.latlng.lng, false));
+  allowLocation();
+}
+
+function allowLocation() {
+  $("locmsg").textContent = "Finding your location…";
+  if (!navigator.geolocation) return denied();
+  navigator.geolocation.getCurrentPosition(p => setLoc(p.coords.latitude, p.coords.longitude, true), denied, {timeout:10000});
+}
+function denied() {
+  $("locname").textContent = "Location off";
+  $("locmsg").textContent = "Location permission was denied or is unavailable. Click the map to set your location instead.";
+  if (!loc) setLoc(PUNE.lat, PUNE.lng, false, true);
+}
+function setLoc(lat, lng, auto, silent) {
+  loc = {lat, lng};
+  if (!silent) $("locmsg").textContent = auto ? "Your location was detected automatically." : "Using the location you picked on the map.";
+  if (userMark) userMark.setLatLng([lat, lng]); else userMark = L.circleMarker([lat, lng], {radius:8, color:"#0b6e78", fillOpacity:.9}).addTo(map).bindTooltip("You are here");
+  pin.setLatLng([lat, lng]); map.setView([lat, lng]); map2.setView([lat, lng]);
+  loadNear(); reverse(lat, lng);
+}
+$("useloc").onclick = allowLocation;
+
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  tab = b.dataset.t;
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
+  for (const t of ["near","rep","mine"]) $("t-" + t).hidden = t !== tab;
+  if (tab !== "rep") stopCam();
+  setTimeout(() => { map.invalidateSize(); map2.invalidateSize(); }, 50);
+  reload();
+});
+
+async function loadNear() {
+  if (!loc) return;
+  const list = await api(`/api/complaints/nearby?lat=${loc.lat}&lng=${loc.lng}`);
+  layer.clearLayers();
+  list.forEach(c => L.circleMarker([c.lat, c.lng], {radius:9, color:BAND_COL[c.priority.band], fillOpacity:.8})
+    .addTo(layer).bindPopup(`<b>${esc(c.title)}</b><br>${c.priority.band} priority, ${esc(c.status)}`));
+  $("nearList").innerHTML = list.length ? list.map(c => card(c, false)).join("") : `<p class="note">No complaints nearby yet.</p>`;
+}
+async function loadMine() {
+  const list = await api("/api/my-complaints");
+  $("mineList").innerHTML = list.length ? list.map(c => card(c, false)).join("") : `<p class="note">You haven’t reported anything yet.</p>`;
+}
+const reload = () => tab === "mine" ? loadMine() : tab === "near" ? loadNear() : Promise.resolve();
+bindCards($("nearList"), reload); bindCards($("mineList"), reload);
+
+// ---------- report ----------
+let stream = null, shot = null;
+function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $("vid").hidden = true; }
+async function openCam() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}, audio:false});
+    $("vid").srcObject = stream; $("vid").hidden = false; $("snap").hidden = false; $("cam").hidden = true; $("retake").hidden = true; $("pv").hidden = true; shot = null;
+  } catch (e) { $("rerr").textContent = "Camera is blocked or unavailable. Choose a photo with the file option instead."; }
+}
+$("cam").onclick = openCam; $("retake").onclick = openCam;
+$("snap").onclick = () => {
+  const v = $("vid"), k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)), cv = document.createElement("canvas");
+  cv.width = v.videoWidth * k; cv.height = v.videoHeight * k; cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height);
+  cv.toBlob(b => { shot = b; $("pv").src = URL.createObjectURL(b); $("pv").hidden = false; stopCam(); $("snap").hidden = true; $("retake").hidden = false; $("rp").value = ""; }, "image/jpeg", .8);
+};
+$("rp").onchange = e => { const f = e.target.files[0]; if (f) { shot = null; stopCam(); $("pv").src = URL.createObjectURL(f); $("pv").hidden = false; } };
+$("rl").oninput = () => { $("rl").dataset.user = "1"; };
+async function reverse(lat, lng) {   // fills the address box from the pin (OpenStreetMap Nominatim)
+  try {
+    const d = await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`)).json(), a = d.address || {};
+    const area = a.suburb || a.neighbourhood || a.city_district || a.village || a.town || a.city || "", city = a.city || a.town || a.state_district || "";
+    $("locname").textContent = [area, city !== area ? city : ""].filter(Boolean).join(", ") || "Your location";
+    if (d.display_name && !$("rl").dataset.user) $("rl").value = d.display_name.split(",").slice(0, 3).join(",").trim();
+  } catch (e) {}
+}
+$("submit").onclick = async () => {
+  const fd = new FormData();
+  fd.append("title", $("rt").value); fd.append("category", $("rc").value); fd.append("ward", $("rw").value);
+  fd.append("description", $("rd").value); fd.append("affected", $("ra").value); fd.append("place", $("rl").value);
+  if (loc) { fd.append("lat", loc.lat); fd.append("lng", loc.lng); }
+  if (shot) fd.append("photo", shot, "capture.jpg"); else if ($("rp").files[0]) fd.append("photo", $("rp").files[0]);
+  try {
+    const r = await fetch("/api/complaints", {method:"POST", body:fd, credentials:"same-origin"}), d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    $("rerr").textContent = ""; $("rt").value = $("rd").value = $("rl").value = ""; $("rp").value = ""; $("pv").hidden = true; shot = null; $("rl").dataset.user = ""; $("cam").hidden = false; $("retake").hidden = true;
+    UI.why = String(d.id); document.querySelector('#tabs button[data-t="mine"]').click();
+  } catch (e) { $("rerr").textContent = e.message; }
+};
+
+// map toggle (phones) and resize handling
+document.querySelectorAll(".mapbtn").forEach(b => b.onclick = () => {
+  const on = b.closest(".split").classList.toggle("showmap");
+  b.textContent = on ? "Hide map" : "View on map"; setTimeout(() => map.invalidateSize(), 50);
+});
+addEventListener("resize", () => { if (map) { map.invalidateSize(); map2.invalidateSize(); } });
+
+// account menu
+$("who").onclick = e => { e.stopPropagation(); const h = $("menu").hidden = !$("menu").hidden; $("who").setAttribute("aria-expanded", !h); };
+document.addEventListener("click", () => { $("menu").hidden = true; $("who").setAttribute("aria-expanded", "false"); });
+// ask for location permission as soon as the site opens
+if (navigator.geolocation) navigator.geolocation.getCurrentPosition(() => {}, () => {}, {timeout:10000});
+
+// already logged in? (page refresh)
+api("/api/me").then(d => { if (d.role === "citizen") { phone = d.phone; start(); } });
+</script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin – Civic Complaint Prioritizer</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="wrap">
+<div id="login" class="login">
+  <div class="hero"><h1>Admin login</h1><p>Review complaints ranked by priority and check that every ward is treated fairly.</p></div>
+  <div class="panel">
+    <label for="u">Username</label><input id="u" autocomplete="username">
+    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
+    <p class="err" id="e" role="alert"></p>
+    <button class="btn p" id="go">Log in</button>
+    <p class="note">Default demo login: admin / admin123 (change it with environment variables).</p>
+  </div>
+</div>
+
+<div id="dash" hidden>
+  <div class="hd"><h1>Admin dashboard</h1><span class="sp"></span><button class="btn" id="out">Log out</button></div>
+  <div class="toolbar">
+    <div class="row sum" id="sum"></div>
+    <div class="row">
+      <label for="fair">Ranking</label>
+      <select id="fair" class="stsel"><option value="1">Fairness-adjusted</option><option value="0">Raw likes</option></select>
+      <label for="flt">Status</label>
+      <select id="flt" class="stsel"><option>All</option><option>Not started</option><option>In progress</option><option>Pending</option><option>Resolved</option></select>
+      <button class="btn mapbtn" type="button">View on map</button>
+    </div>
+  </div>
+  <p class="note" id="aistat"></p>
+  <div class="split adm">
+    <div class="sm"><div id="map" class="map"></div></div>
+    <div class="sl"><h2>Complaints ranked by priority</h2><div id="list"></div></div>
+  </div>
+  <div class="panel" style="margin-top:20px"><h2>Ward fairness check</h2>
+    <div class="tw"><table><thead><tr><th>Ward</th><th>Population</th><th>Internet</th><th>Complaints</th><th>Avg support</th><th>Avg score, raw</th><th>Avg score, fair</th></tr></thead><tbody id="fair-t"></tbody></table></div>
+    <p class="note">Raw likes favour wards with more online activity. The fairness-adjusted score compares each complaint with its own ward’s normal activity.</p>
+  </div>
+</div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{{ url_for('static', filename='common.js') }}"></script>
+<script>
+const $ = id => document.getElementById(id);
+let map, layer;
+$("go").onclick = async () => {
+  try { await api("/api/admin/login", J("POST", {username:$("u").value, password:$("p").value})); start(); }
+  catch (e) { $("e").textContent = e.message; }
+};
+$("out").onclick = async () => { await api("/api/logout", J("POST", {})); location.reload(); };
+
+function start() {
+  $("login").hidden = true; $("dash").hidden = false;
+  map = L.map("map").setView([18.5204, 73.8567], 13);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19, attribution:"© OpenStreetMap contributors"}).addTo(map);
+  layer = L.layerGroup().addTo(map);
+  reload();
+}
+async function reload() {
+  const all = await api(`/api/admin/complaints?fair=${$("fair").value}`);
+  const rows = all.filter(c => $("flt").value === "All" || c.status === $("flt").value);
+  const open = all.filter(c => c.status !== "Resolved");
+  $("sum").innerHTML = ["Critical","High","Medium","Low"].map(b => `<span class="badge ${b}">${b}: ${open.filter(c => c.priority.band === b).length}</span>`).join("") + `<span class="meta">open complaints</span>`;
+  layer.clearLayers();
+  rows.forEach(c => L.circleMarker([c.lat, c.lng], {radius:9, color:BAND_COL[c.priority.band], fillOpacity:.8}).addTo(layer)
+    .bindPopup(`<b>${esc(c.title)}</b><br>${c.priority.band}, score ${c.priority.score}<br>${esc(c.status)}`));
+  $("list").innerHTML = rows.map((c, i) => card(c, true, i + 1)).join("") || `<p class="note">No complaints.</p>`;
+  const s = await api("/api/admin/ai-status"); $("aistat").textContent = s.message;
+  const f = await api("/api/admin/fairness");
+  $("fair-t").innerHTML = f.map(w => `<tr><td>${esc(w.ward)}</td><td>${w.population.toLocaleString()}</td><td>${w.internet}%</td><td>${w.complaints}</td><td>${w.avg_likes}</td><td>${w.avg_raw}</td><td>${w.avg_fair}</td></tr>`).join("");
+}
+$("fair").onchange = $("flt").onchange = reload;
+document.querySelectorAll(".mapbtn").forEach(b => b.onclick = () => {
+  const on = b.closest("#dash").querySelector(".split").classList.toggle("showmap");
+  b.textContent = on ? "Hide map" : "View on map"; setTimeout(() => map.invalidateSize(), 50);
+});
+addEventListener("resize", () => map && map.invalidateSize());
+bindCards($("list"), reload);
+api("/api/me").then(d => { if (d.role === "admin") start(); });
+</script>
+</body>
+</html>
