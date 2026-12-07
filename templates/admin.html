@@ -71,9 +71,21 @@ async function reload() {
   rows.forEach(c => L.circleMarker([c.lat, c.lng], {radius:9, color:BAND_COL[c.priority.band], fillOpacity:.8}).addTo(layer)
     .bindPopup(`<b>${esc(c.title)}</b><br>${c.priority.band}, score ${c.priority.score}<br>${esc(c.status)}`));
   $("list").innerHTML = rows.map((c, i) => card(c, true, i + 1)).join("") || `<p class="note">No complaints.</p>`;
+  adminView(rows);
   const s = await api("/api/admin/ai-status"); $("aistat").textContent = s.message;
   const f = await api("/api/admin/fairness");
   $("fair-t").innerHTML = f.map(w => `<tr><td>${esc(w.ward)}</td><td>${w.population.toLocaleString()}</td><td>${w.internet}%</td><td>${w.complaints}</td><td>${w.avg_likes}</td><td>${w.avg_raw}</td><td>${w.avg_fair}</td></tr>`).join("");
+}
+// admin is view-only for likes/comments; adds Google Maps to each complaint
+function adminView(rows) {
+  document.querySelectorAll("#list .cmp").forEach((el, i) => {
+    const c = rows[i]; if (!c) return;
+    el.querySelectorAll(".acts button").forEach(b => {
+      if (/support|like|upvote/i.test(b.textContent)) { const s = document.createElement("span"); s.className = "meta"; s.textContent = b.textContent.trim(); b.replaceWith(s); }
+    });
+    const acts = el.querySelector(".acts") || el.querySelector(".cb").appendChild(Object.assign(document.createElement("div"), {className:"acts"}));
+    acts.insertAdjacentHTML("beforeend", `<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}">Open in Google Maps</a>`);
+  });
 }
 $("fair").onchange = $("flt").onchange = reload;
 document.querySelectorAll(".mapbtn").forEach(b => b.onclick = () => {
